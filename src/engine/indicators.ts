@@ -1,6 +1,7 @@
 /**
- * indicators.ts — Pure TS implementations of RSI, EMA, ATR, MACD, OBV
+ * indicators.ts — Pure TypeScript technical indicators
  * Matches talib output used in the Python engine exactly.
+ * EMA, RSI, ATR, MACD, ADX, OBV, Bollinger Bands
  */
 
 // ─── EMA ──────────────────────────────────────────────────────────────────────
@@ -8,7 +9,6 @@ export function ema(data: number[], period: number): number[] {
   const result: number[] = new Array(data.length).fill(NaN);
   if (data.length < period) return result;
   const k = 2 / (period + 1);
-  // seed with SMA of first `period` values
   let sum = 0;
   for (let i = 0; i < period; i++) sum += data[i];
   result[period - 1] = sum / period;
@@ -22,10 +22,7 @@ export function ema(data: number[], period: number): number[] {
 export function rsi(closes: number[], period = 14): number[] {
   const result: number[] = new Array(closes.length).fill(NaN);
   if (closes.length <= period) return result;
-
-  let avgGain = 0;
-  let avgLoss = 0;
-
+  let avgGain = 0, avgLoss = 0;
   for (let i = 1; i <= period; i++) {
     const diff = closes[i] - closes[i - 1];
     if (diff > 0) avgGain += diff;
@@ -33,18 +30,15 @@ export function rsi(closes: number[], period = 14): number[] {
   }
   avgGain /= period;
   avgLoss /= period;
-
-  if (avgLoss === 0) { result[period] = 100; }
-  else { const rs = avgGain / avgLoss; result[period] = 100 - 100 / (1 + rs); }
-
+  const rs0 = avgLoss === 0 ? Infinity : avgGain / avgLoss;
+  result[period] = avgLoss === 0 ? 100 : 100 - 100 / (1 + rs0);
   for (let i = period + 1; i < closes.length; i++) {
     const diff = closes[i] - closes[i - 1];
     const gain = diff > 0 ? diff : 0;
-    const loss = diff < 0 ? Math.abs(diff) : 0;
+    const loss = diff < 0 ? -diff : 0;
     avgGain = (avgGain * (period - 1) + gain) / period;
     avgLoss = (avgLoss * (period - 1) + loss) / period;
-    if (avgLoss === 0) result[i] = 100;
-    else { const rs = avgGain / avgLoss; result[i] = 100 - 100 / (1 + rs); }
+    result[i] = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
   }
   return result;
 }
@@ -53,22 +47,21 @@ export function rsi(closes: number[], period = 14): number[] {
 export function atr(highs: number[], lows: number[], closes: number[], period = 14): number[] {
   const result: number[] = new Array(closes.length).fill(NaN);
   if (closes.length < period + 1) return result;
-
-  const trueRanges: number[] = [];
+  const tr: number[] = [NaN];
   for (let i = 1; i < closes.length; i++) {
-    const hl  = highs[i]  - lows[i];
-    const hpc = Math.abs(highs[i]  - closes[i - 1]);
-    const lpc = Math.abs(lows[i]   - closes[i - 1]);
-    trueRanges.push(Math.max(hl, hpc, lpc));
+    tr.push(Math.max(
+      highs[i] - lows[i],
+      Math.abs(highs[i] - closes[i - 1]),
+      Math.abs(lows[i]  - closes[i - 1]),
+    ));
   }
-
-  // First ATR = SMA of first `period` TRs
-  let atrVal = trueRanges.slice(0, period).reduce((a, b) => a + b, 0) / period;
+  let atrVal = 0;
+  for (let i = 1; i <= period; i++) atrVal += tr[i];
+  atrVal /= period;
   result[period] = atrVal;
-
-  for (let i = period; i < trueRanges.length; i++) {
-    atrVal = (atrVal * (period - 1) + trueRanges[i]) / period;
-    result[i + 1] = atrVal;
+  for (let i = period + 1; i < closes.length; i++) {
+    atrVal = (atrVal * (period - 1) + tr[i]) / period;
+    result[i] = atrVal;
   }
   return result;
 }
@@ -78,12 +71,11 @@ export function macd(
   closes: number[],
   fast = 12, slow = 26, signal = 9,
 ): { macdLine: number[]; signalLine: number[]; histogram: number[] } {
-  const emaFast   = ema(closes, fast);
-  const emaSlow   = ema(closes, slow);
-  const macdLine  = closes.map((_, i) =>
+  const emaFast  = ema(closes, fast);
+  const emaSlow  = ema(closes, slow);
+  const macdLine = closes.map((_, i) =>
     isNaN(emaFast[i]) || isNaN(emaSlow[i]) ? NaN : emaFast[i] - emaSlow[i],
   );
-  // Signal = EMA of macdLine (only over non-NaN values)
   const validStart = macdLine.findIndex(v => !isNaN(v));
   const signalLine: number[] = new Array(closes.length).fill(NaN);
   if (validStart >= 0) {
@@ -105,6 +97,65 @@ export function macd(
   return { macdLine, signalLine, histogram };
 }
 
+// ─── ADX ──────────────────────────────────────────────────────────────────────
+export function adx(highs: number[], lows: number[], closes: number[], period = 14): number[] {
+  const result: number[] = new Array(closes.length).fill(NaN);
+  const n = closes.length;
+  if (n < period * 2) return result;
+
+  // True Range and Directional Movement
+  const trArr:  number[] = [0];
+  const dmPlus: number[] = [0];
+  const dmMinus:number[] = [0];
+
+  for (let i = 1; i < n; i++) {
+    const tr = Math.max(
+      highs[i] - lows[i],
+      Math.abs(highs[i] - closes[i - 1]),
+      Math.abs(lows[i]  - closes[i - 1]),
+    );
+    const upMove   = highs[i]  - highs[i - 1];
+    const downMove = lows[i - 1] - lows[i];
+    trArr.push(tr);
+    dmPlus.push(upMove > downMove && upMove > 0 ? upMove : 0);
+    dmMinus.push(downMove > upMove && downMove > 0 ? downMove : 0);
+  }
+
+  // Smooth with Wilder's method
+  const smoothTR    = wilder(trArr,   period);
+  const smoothDMPlus = wilder(dmPlus, period);
+  const smoothDMMinus= wilder(dmMinus,period);
+
+  // DI+ and DI-
+  const diPlus:  number[] = smoothTR.map((t, i) => t === 0 ? 0 : (smoothDMPlus[i]  / t) * 100);
+  const diMinus: number[] = smoothTR.map((t, i) => t === 0 ? 0 : (smoothDMMinus[i] / t) * 100);
+
+  // DX
+  const dx: number[] = diPlus.map((p, i) => {
+    const sum = p + diMinus[i];
+    return sum === 0 ? 0 : Math.abs(p - diMinus[i]) / sum * 100;
+  });
+
+  // ADX = Wilder smooth of DX
+  const adxArr = wilder(dx, period);
+  for (let i = period * 2; i < n; i++) {
+    result[i] = adxArr[i];
+  }
+  return result;
+}
+
+function wilder(data: number[], period: number): number[] {
+  const result: number[] = new Array(data.length).fill(0);
+  if (data.length < period) return result;
+  let sum = 0;
+  for (let i = 0; i < period; i++) sum += data[i];
+  result[period - 1] = sum / period;
+  for (let i = period; i < data.length; i++) {
+    result[i] = (result[i - 1] * (period - 1) + data[i]) / period;
+  }
+  return result;
+}
+
 // ─── OBV ──────────────────────────────────────────────────────────────────────
 export function obv(closes: number[], volumes: number[]): number[] {
   const result: number[] = new Array(closes.length).fill(0);
@@ -117,7 +168,24 @@ export function obv(closes: number[], volumes: number[]): number[] {
   return result;
 }
 
-// ─── Sampled RSI (simulate HTF from LTF candles) ──────────────────────────────
+// ─── Bollinger Bands ──────────────────────────────────────────────────────────
+export function bollingerBands(
+  closes: number[], period = 20, stdDev = 2,
+): { upper: number[]; middle: number[]; lower: number[] } {
+  const middle = ema(closes, period);
+  const upper  = new Array(closes.length).fill(NaN);
+  const lower  = new Array(closes.length).fill(NaN);
+  for (let i = period - 1; i < closes.length; i++) {
+    const slice = closes.slice(i - period + 1, i + 1);
+    const mean  = slice.reduce((a, b) => a + b, 0) / period;
+    const std   = Math.sqrt(slice.reduce((s, v) => s + (v - mean) ** 2, 0) / period);
+    upper[i] = middle[i] + stdDev * std;
+    lower[i] = middle[i] - stdDev * std;
+  }
+  return { upper, middle, lower };
+}
+
+// ─── Helpers for HTF simulation ───────────────────────────────────────────────
 export function sampledRsi(closes: number[], step: number, period = 14): number[] {
   if (step <= 1) return rsi(closes, period);
   const sampled: number[] = [];
@@ -126,18 +194,16 @@ export function sampledRsi(closes: number[], step: number, period = 14): number[
     sampled.push(closes[i]);
     idxMap.push(i);
   }
-  const sampledRsiArr = rsi(sampled, period);
-  // Expand back to original length (forward-fill)
+  const sampledArr = rsi(sampled, period);
   const result: number[] = new Array(closes.length).fill(NaN);
   for (let s = 0; s < idxMap.length; s++) {
     const start = idxMap[s];
     const end   = s + 1 < idxMap.length ? idxMap[s + 1] : closes.length;
-    for (let i = start; i < end; i++) result[i] = sampledRsiArr[s];
+    for (let i = start; i < end; i++) result[i] = sampledArr[s];
   }
   return result;
 }
 
-// ─── Sampled EMA (simulate HTF EMA from LTF candles) ─────────────────────────
 export function sampledEma(closes: number[], step: number, period = 200): number[] {
   if (step <= 1) return ema(closes, period);
   const sampled: number[] = [];
@@ -146,12 +212,12 @@ export function sampledEma(closes: number[], step: number, period = 200): number
     sampled.push(closes[i]);
     idxMap.push(i);
   }
-  const sampledEmaArr = ema(sampled, period);
+  const sampledArr = ema(sampled, period);
   const result: number[] = new Array(closes.length).fill(NaN);
   for (let s = 0; s < idxMap.length; s++) {
     const start = idxMap[s];
     const end   = s + 1 < idxMap.length ? idxMap[s + 1] : closes.length;
-    for (let i = start; i < end; i++) result[i] = sampledEmaArr[s];
+    for (let i = start; i < end; i++) result[i] = sampledArr[s];
   }
   return result;
 }

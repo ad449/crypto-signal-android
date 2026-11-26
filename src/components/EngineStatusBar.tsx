@@ -1,49 +1,39 @@
-/**
- * EngineStatusBar.tsx — Compact status banner shown at top of screens
- */
-
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
-import type { EngineStatus } from '../engine/websocket';
-import { COLORS, FONTS } from '../shared/theme';
+import { View, Text, StyleSheet } from 'react-native';
+import type { EngineStatus } from '../shared/types';
+import { COLORS, SPACING } from '../shared/theme';
 
-interface Props {
-  status: EngineStatus;
-  onReconnect?: () => void;
-}
-
-export default function EngineStatusBar({ status, onReconnect }: Props) {
-  const isOnline = status.connected && status.bootstrapped;
-  const isBooting= status.connected && !status.bootstrapped;
-
-  const bg    = isOnline ? '#0d2818' : isBooting ? '#1c1a0d' : '#1c0d0d';
-  const border= isOnline ? COLORS.profit : isBooting ? COLORS.warning : COLORS.loss;
-  const dot   = isOnline ? COLORS.profit : isBooting ? COLORS.warning : COLORS.loss;
-
-  const label = isOnline  ? `🟢 Engine live — ${status.pairs} pairs · ${status.streams} streams`
-              : isBooting ? `⏳ Warming up — loading candle data…`
-              :             `🔴 Engine offline — tap to retry`;
+export default function EngineStatusBar({ status }: { status: EngineStatus }) {
+  const color = status.connected && status.bootstrapped ? COLORS.profit
+              : status.connected ? COLORS.warning : COLORS.loss;
+  const label = status.connected && status.bootstrapped ? 'Live'
+              : status.connected ? 'Warming up…' : 'Offline';
 
   return (
-    <TouchableOpacity
-      style={[s.bar, { backgroundColor: bg, borderColor: border }]}
-      onPress={!isOnline ? onReconnect : undefined}
-      activeOpacity={isOnline ? 1 : 0.7}
-    >
-      <View style={[s.dot, { backgroundColor: dot,
-        shadowColor: dot, shadowRadius: isOnline ? 6 : 0, shadowOpacity: 0.8 }]} />
-      <Text style={[s.label, { color: isOnline ? COLORS.profit : isBooting ? COLORS.warning : COLORS.loss }]}>
-        {label}
-      </Text>
-    </TouchableOpacity>
+    <View style={[styles.bar, { backgroundColor: color + '14', borderBottomColor: color + '30' }]}>
+      <View style={[styles.dot, { backgroundColor: color }]} />
+      <Text style={[styles.label, { color }]}>{label}</Text>
+      {status.bootstrapped && (
+        <>
+          <Text style={styles.sep}>·</Text>
+          <Text style={styles.info}>{status.pairs} pairs</Text>
+          <Text style={styles.sep}>·</Text>
+          <Text style={styles.info}>BTC ${status.btcPrice > 0 ? status.btcPrice.toLocaleString('en-US',{maximumFractionDigits:0}) : '—'}</Text>
+          <Text style={styles.sep}>·</Text>
+          <Text style={[styles.modeText, { color: status.mode === 'LONG' ? COLORS.profit : COLORS.loss }]}>
+            {status.mode} mode
+          </Text>
+        </>
+      )}
+    </View>
   );
 }
 
-const s = StyleSheet.create({
-  bar:   { flexDirection: 'row', alignItems: 'center', gap: 8,
-           marginHorizontal: 12, marginVertical: 6,
-           borderRadius: 10, borderWidth: 1,
-           paddingHorizontal: 12, paddingVertical: 8 },
-  dot:   { width: 8, height: 8, borderRadius: 4 },
-  label: { ...FONTS.medium, fontSize: 12, flex: 1 },
+const styles = StyleSheet.create({
+  bar:   { flexDirection: 'row', alignItems: 'center', paddingHorizontal: SPACING.md, paddingVertical: 6, gap: 5, borderBottomWidth: 1 },
+  dot:   { width: 7, height: 7, borderRadius: 4 },
+  label: { fontSize: 11, fontWeight: '700' },
+  sep:   { fontSize: 10, color: COLORS.textDim },
+  info:  { fontSize: 11, color: COLORS.textMuted },
+  modeText: { fontSize: 11, fontWeight: '700' },
 });

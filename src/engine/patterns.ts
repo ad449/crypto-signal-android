@@ -1,280 +1,205 @@
 /**
- * patterns.ts — Candlestick pattern detection
- * Ported from talib functions used in strategy_rsi_confluence.py
+ * patterns.ts — Candlestick pattern detection for LONG and SHORT
+ * Ports talib patterns used in Python engine strategies
  */
 
 import type { Candle } from '../shared/types';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-const body  = (c: Candle) => Math.abs(c.close - c.open);
-const upper = (c: Candle) => c.high - Math.max(c.open, c.close);
-const lower = (c: Candle) => Math.min(c.open, c.close) - c.low;
-const range = (c: Candle) => c.high - c.low;
-const isBull = (c: Candle) => c.close >= c.open;
+const bodySize = (c: Candle) => Math.abs(c.close - c.open);
+const range    = (c: Candle) => c.high - c.low;
+const isBull   = (c: Candle) => c.close > c.open;
+const isBear   = (c: Candle) => c.close < c.open;
 
-// ─── Single-candle patterns ───────────────────────────────────────────────────
+// ─── BULLISH patterns ─────────────────────────────────────────────────────────
 
-/** Hammer: small body near top, long lower wick ≥ 2× body, tiny upper wick */
 export function isHammer(c: Candle): boolean {
-  const b = body(c); const l = lower(c); const u = upper(c);
-  if (b === 0) return false;
-  return l >= 2 * b && u <= 0.3 * b && range(c) > 0;
+  const body = bodySize(c);
+  const lowerWick = Math.min(c.open, c.close) - c.low;
+  const upperWick = c.high - Math.max(c.open, c.close);
+  return lowerWick >= body * 2 && upperWick <= body * 0.3 && range(c) > 0;
 }
 
-/** Inverted Hammer: small body near bottom, long upper wick */
+export function isBullishEngulfing(prev: Candle, curr: Candle): boolean {
+  return isBear(prev) && isBull(curr) &&
+    curr.open < prev.close && curr.close > prev.open;
+}
+
+export function isBullishHarami(prev: Candle, curr: Candle): boolean {
+  return isBear(prev) && isBull(curr) &&
+    curr.open > prev.close && curr.close < prev.open &&
+    bodySize(curr) < bodySize(prev) * 0.6;
+}
+
 export function isInvertedHammer(c: Candle): boolean {
-  const b = body(c); const u = upper(c); const l = lower(c);
-  if (b === 0) return false;
-  return u >= 2 * b && l <= 0.3 * b;
+  const body = bodySize(c);
+  const upperWick = c.high - Math.max(c.open, c.close);
+  const lowerWick = Math.min(c.open, c.close) - c.low;
+  return upperWick >= body * 2 && lowerWick <= body * 0.3 && range(c) > 0;
 }
 
-/** Shooting Star: inverted hammer in downtrend context (bearish) */
-export function isShootingStar(c: Candle): boolean {
-  const b = body(c); const u = upper(c); const l = lower(c);
-  if (b === 0) return false;
-  return !isBull(c) && u >= 2 * b && l <= 0.3 * b;
+export function isPiercingLine(prev: Candle, curr: Candle): boolean {
+  if (!isBear(prev) || !isBull(curr)) return false;
+  const midpoint = (prev.open + prev.close) / 2;
+  return curr.open < prev.close && curr.close > midpoint && curr.close < prev.open;
 }
 
-/** Dragonfly Doji: very small body, no upper wick, long lower wick */
 export function isDragonFlyDoji(c: Candle): boolean {
-  const b = body(c); const r = range(c);
-  if (r === 0) return false;
-  return b / r < 0.05 && lower(c) > 0.8 * r;
+  const body = bodySize(c);
+  const lowerWick = Math.min(c.open, c.close) - c.low;
+  return body <= range(c) * 0.1 && lowerWick >= range(c) * 0.6;
 }
 
-/** Gravestone Doji: very small body, no lower wick, long upper wick */
-export function isGravestoneDoji(c: Candle): boolean {
-  const b = body(c); const r = range(c);
-  if (r === 0) return false;
-  return b / r < 0.05 && upper(c) > 0.8 * r;
-}
-
-/** Doji: body ≤ 5% of range */
 export function isDoji(c: Candle): boolean {
-  const r = range(c);
-  if (r === 0) return false;
-  return body(c) / r < 0.05;
+  return bodySize(c) <= range(c) * 0.1;
 }
 
-/** Bullish Marubozu: full bull candle, almost no wicks */
 export function isBullishMarubozu(c: Candle): boolean {
-  const r = range(c);
-  if (r === 0) return false;
-  return isBull(c) && body(c) / r > 0.92;
+  const body = bodySize(c);
+  return isBull(c) && body >= range(c) * 0.9;
 }
 
-/** Bearish Marubozu: full bear candle, almost no wicks */
-export function isBearishMarubozu(c: Candle): boolean {
-  const r = range(c);
-  if (r === 0) return false;
-  return !isBull(c) && body(c) / r > 0.92;
+export function isMorningStar(c1: Candle, c2: Candle, c3: Candle): boolean {
+  return isBear(c1) && bodySize(c2) <= range(c2) * 0.3 &&
+    isBull(c3) && c3.close > (c1.open + c1.close) / 2;
 }
 
-/** Pin Bar: long wick rejection (bullish = lower wick dominant) */
+export function isThreeWhiteSoldiers(c1: Candle, c2: Candle, c3: Candle): boolean {
+  return isBull(c1) && isBull(c2) && isBull(c3) &&
+    c2.open > c1.open && c2.open < c1.close &&
+    c3.open > c2.open && c3.open < c2.close &&
+    c3.close > c2.close && c2.close > c1.close;
+}
+
 export function isBullishPinBar(c: Candle, atrVal: number): boolean {
-  const l = lower(c); const b = body(c); const u = upper(c);
-  return l >= 2.5 * b && l >= 2 * u && l >= 0.6 * atrVal;
+  const lowerWick = Math.min(c.open, c.close) - c.low;
+  return lowerWick >= atrVal * 1.5 && bodySize(c) <= atrVal * 0.5;
+}
+
+export function isTweezerBottom(prev: Candle, curr: Candle, atrVal: number): boolean {
+  return Math.abs(prev.low - curr.low) <= atrVal * 0.1 &&
+    isBear(prev) && isBull(curr);
+}
+
+// ─── BEARISH patterns ─────────────────────────────────────────────────────────
+
+export function isBearishEngulfing(prev: Candle, curr: Candle): boolean {
+  return isBull(prev) && isBear(curr) &&
+    curr.open > prev.close && curr.close < prev.open;
+}
+
+export function isShootingStar(c: Candle): boolean {
+  const body = bodySize(c);
+  const upperWick = c.high - Math.max(c.open, c.close);
+  const lowerWick = Math.min(c.open, c.close) - c.low;
+  return upperWick >= body * 2 && lowerWick <= body * 0.3 && range(c) > 0;
+}
+
+export function isEveningStar(c1: Candle, c2: Candle, c3: Candle): boolean {
+  return isBull(c1) && bodySize(c2) <= range(c2) * 0.3 &&
+    isBear(c3) && c3.close < (c1.open + c1.close) / 2;
+}
+
+export function isHangingMan(c: Candle): boolean {
+  // Same shape as hammer but appears in uptrend context
+  const body = bodySize(c);
+  const lowerWick = Math.min(c.open, c.close) - c.low;
+  const upperWick = c.high - Math.max(c.open, c.close);
+  return lowerWick >= body * 2 && upperWick <= body * 0.3;
+}
+
+export function isBearishHarami(prev: Candle, curr: Candle): boolean {
+  return isBull(prev) && isBear(curr) &&
+    curr.open < prev.close && curr.close > prev.open &&
+    bodySize(curr) < bodySize(prev) * 0.6;
+}
+
+export function isThreeBlackCrows(c1: Candle, c2: Candle, c3: Candle): boolean {
+  return isBear(c1) && isBear(c2) && isBear(c3) &&
+    c2.open < c1.open && c2.open > c1.close &&
+    c3.open < c2.open && c3.open > c2.close &&
+    c3.close < c2.close && c2.close < c1.close;
 }
 
 export function isBearishPinBar(c: Candle, atrVal: number): boolean {
-  const u = upper(c); const b = body(c); const l = lower(c);
-  return u >= 2.5 * b && u >= 2 * l && u >= 0.6 * atrVal;
+  const upperWick = c.high - Math.max(c.open, c.close);
+  return upperWick >= atrVal * 1.5 && bodySize(c) <= atrVal * 0.5;
 }
 
-// ─── Two-candle patterns ─────────────────────────────────────────────────────
+// ─── Structural patterns ──────────────────────────────────────────────────────
 
-/** Bullish Engulfing: bearish candle fully engulfed by bull candle */
-export function isBullishEngulfing(prev: Candle, curr: Candle): boolean {
-  return !isBull(prev) && isBull(curr) &&
-    curr.open  <= prev.close &&
-    curr.close >= prev.open  &&
-    body(curr)  > body(prev);
+export interface DoubleBottomResult {
+  depthPct: string;
 }
 
-/** Bearish Engulfing */
-export function isBearishEngulfing(prev: Candle, curr: Candle): boolean {
-  return isBull(prev) && !isBull(curr) &&
-    curr.open  >= prev.close &&
-    curr.close <= prev.open  &&
-    body(curr)  > body(prev);
+export function findDoubleBottom(candles: Candle[], i: number, lookback: number): DoubleBottomResult | null {
+  if (i < lookback) return null;
+  const slice = candles.slice(i - lookback, i + 1);
+  const lows  = slice.map(c => c.low);
+  const minLow = Math.min(...lows);
+  const idx1   = lows.indexOf(minLow);
+  if (idx1 >= lows.length - 5) return null;
+  const secondMin = Math.min(...lows.slice(idx1 + 3));
+  const pct = Math.abs(secondMin - minLow) / minLow;
+  if (pct > 0.03) return null; // too far apart
+  const depth = (Math.max(...lows) - minLow) / Math.max(...lows) * 100;
+  return { depthPct: depth.toFixed(1) };
 }
 
-/** Bullish Harami: large bearish candle contains small bull candle */
-export function isBullishHarami(prev: Candle, curr: Candle): boolean {
-  return !isBull(prev) && isBull(curr) &&
-    curr.open  > prev.close &&
-    curr.close < prev.open  &&
-    body(curr)  < body(prev) * 0.6;
+export interface FVGResult {
+  top: number; bot: number; mid: number;
+  size: number; type: 'bull' | 'bear';
 }
-
-/** Bearish Harami */
-export function isBearishHarami(prev: Candle, curr: Candle): boolean {
-  return isBull(prev) && !isBull(curr) &&
-    curr.open  < prev.close &&
-    curr.close > prev.open  &&
-    body(curr)  < body(prev) * 0.6;
-}
-
-/** Tweezer Bottom: two candles with matching lows */
-export function isTweezerBottom(prev: Candle, curr: Candle, atrVal: number): boolean {
-  return Math.abs(prev.low - curr.low) <= atrVal * 0.1 &&
-    !isBull(prev) && isBull(curr);
-}
-
-/** Tweezer Top */
-export function isTweezerTop(prev: Candle, curr: Candle, atrVal: number): boolean {
-  return Math.abs(prev.high - curr.high) <= atrVal * 0.1 &&
-    isBull(prev) && !isBull(curr);
-}
-
-/** Piercing Line: bearish candle, then bull candle opens below low, closes above midpoint */
-export function isPiercingLine(prev: Candle, curr: Candle): boolean {
-  const mid = (prev.open + prev.close) / 2;
-  return !isBull(prev) && isBull(curr) &&
-    curr.open  < prev.close &&
-    curr.close > mid        &&
-    curr.close < prev.open;
-}
-
-// ─── Three-candle patterns ───────────────────────────────────────────────────
-
-/** Morning Star: bearish, small indecision, bullish */
-export function isMorningStar(c1: Candle, c2: Candle, c3: Candle): boolean {
-  return !isBull(c1) && body(c1) > 0 &&
-    body(c2) < body(c1) * 0.4 &&
-    isBull(c3) &&
-    c3.close > (c1.open + c1.close) / 2;
-}
-
-/** Evening Star: bullish, small indecision, bearish */
-export function isEveningStar(c1: Candle, c2: Candle, c3: Candle): boolean {
-  return isBull(c1) && body(c1) > 0 &&
-    body(c2) < body(c1) * 0.4 &&
-    !isBull(c3) &&
-    c3.close < (c1.open + c1.close) / 2;
-}
-
-/** Three White Soldiers: three consecutive bull candles with higher closes */
-export function isThreeWhiteSoldiers(c1: Candle, c2: Candle, c3: Candle): boolean {
-  return isBull(c1) && isBull(c2) && isBull(c3) &&
-    c2.open > c1.open && c2.close > c1.close &&
-    c3.open > c2.open && c3.close > c2.close &&
-    body(c1) > 0 && body(c2) > 0 && body(c3) > 0;
-}
-
-/** Three Black Crows */
-export function isThreeBlackCrows(c1: Candle, c2: Candle, c3: Candle): boolean {
-  return !isBull(c1) && !isBull(c2) && !isBull(c3) &&
-    c2.open < c1.open && c2.close < c1.close &&
-    c3.open < c2.open && c3.close < c2.close &&
-    body(c1) > 0 && body(c2) > 0 && body(c3) > 0;
-}
-
-// ─── Price-structure patterns ─────────────────────────────────────────────────
-
-interface DoublePatternResult { depthPct: string }
-
-/** Double Bottom: two lows within tolerance */
-export function findDoubleBottom(
-  candles: Candle[], idx: number, lookback = 40, tol = 0.015,
-): DoublePatternResult | null {
-  if (idx < lookback + 5) return null;
-  const currLow = candles[idx].low;
-  for (let j = idx - 5; j >= idx - lookback; j--) {
-    const prevLow = candles[j].low;
-    if (Math.abs(currLow - prevLow) / currLow < tol) {
-      // Ensure there's a peak between them
-      const midHigh = Math.max(...candles.slice(j + 1, idx).map(c => c.high));
-      const depth   = (midHigh - currLow) / currLow;
-      if (depth > 0.005) {
-        return { depthPct: (depth * 100).toFixed(2) };
-      }
-    }
-  }
-  return null;
-}
-
-/** Double Top */
-export function findDoubleTop(
-  candles: Candle[], idx: number, lookback = 40, tol = 0.015,
-): DoublePatternResult | null {
-  if (idx < lookback + 5) return null;
-  const currHigh = candles[idx].high;
-  for (let j = idx - 5; j >= idx - lookback; j--) {
-    const prevHigh = candles[j].high;
-    if (Math.abs(currHigh - prevHigh) / currHigh < tol) {
-      const midLow  = Math.min(...candles.slice(j + 1, idx).map(c => c.low));
-      const depth   = (currHigh - midLow) / currHigh;
-      if (depth > 0.005) {
-        return { depthPct: (depth * 100).toFixed(2) };
-      }
-    }
-  }
-  return null;
-}
-
-// ─── Fair Value Gap ────────────────────────────────────────────────────────────
-
-interface FVG { top: number; bot: number; mid: number; type: string; size: number }
 
 export function findFVG(
-  candles: Candle[], atrVal: number, idx: number,
-  direction: 'bull' | 'bear', lookback = 30, minSizeAtr = 0.3,
-): FVG | null {
-  const start = Math.max(2, idx - lookback);
-  // Walk backwards looking for 3-candle imbalance
-  for (let i = idx; i >= start + 2; i--) {
-    const c1 = candles[i - 2];
-    const c3 = candles[i];
-    if (direction === 'bull') {
-      // Bull FVG: gap between c1.low and c3.high (c2 moved up fast)
-      const gap = c3.low - c1.high;  // Wait — bull FVG: c1.high < c3.low
-      if (gap > minSizeAtr * atrVal) {
-        const mid = (c1.high + c3.low) / 2;
-        return { top: c3.low, bot: c1.high, mid, type: 'bull', size: gap };
+  candles: Candle[], atrVal: number, i: number,
+  dir: 'bull' | 'bear', lookback: number, minSizeATR: number,
+): FVGResult | null {
+  const start = Math.max(2, i - lookback);
+  for (let j = i; j >= start; j--) {
+    if (j < 2 || j >= candles.length) continue;
+    if (dir === 'bull') {
+      const gap = candles[j].low - candles[j - 2].high;
+      if (gap >= atrVal * minSizeATR) {
+        return { top: candles[j].low, bot: candles[j - 2].high,
+          mid: (candles[j].low + candles[j - 2].high) / 2,
+          size: gap, type: 'bull' };
       }
     } else {
-      const gap = c1.low - c3.high;
-      if (gap > minSizeAtr * atrVal) {
-        const mid = (c3.high + c1.low) / 2;
-        return { top: c1.low, bot: c3.high, mid, type: 'bear', size: gap };
+      const gap = candles[j - 2].low - candles[j].high;
+      if (gap >= atrVal * minSizeATR) {
+        return { top: candles[j - 2].low, bot: candles[j].high,
+          mid: (candles[j - 2].low + candles[j].high) / 2,
+          size: gap, type: 'bear' };
       }
     }
   }
   return null;
 }
-
-// ─── S/R levels ──────────────────────────────────────────────────────────────
 
 export interface SRLevel { price: number; strength: number }
 
-export function detectSR(
-  highs: number[], lows: number[], lookback = 80, tol = 0.008,
-): SRLevel[] {
-  const pivots: number[] = [];
-  const start = Math.max(0, highs.length - lookback);
-  for (let i = start + 2; i < highs.length - 2; i++) {
-    // Pivot high
-    if (highs[i] > highs[i-1] && highs[i] > highs[i-2] &&
-        highs[i] > highs[i+1] && highs[i] > highs[i+2]) pivots.push(highs[i]);
-    // Pivot low
-    if (lows[i]  < lows[i-1]  && lows[i]  < lows[i-2]  &&
-        lows[i]  < lows[i+1]  && lows[i]  < lows[i+2])  pivots.push(lows[i]);
-  }
-
-  // Cluster nearby pivots
+export function detectSR(highs: number[], lows: number[], lookback: number): SRLevel[] {
+  const n = Math.min(highs.length, lookback);
   const levels: SRLevel[] = [];
-  const used = new Set<number>();
-  for (let i = 0; i < pivots.length; i++) {
-    if (used.has(i)) continue;
-    let sum = pivots[i]; let count = 1;
-    for (let j = i + 1; j < pivots.length; j++) {
-      if (!used.has(j) && Math.abs(pivots[j] - pivots[i]) / pivots[i] < tol) {
-        sum += pivots[j]; count++; used.add(j);
+  const start = highs.length - n;
+  for (let i = start + 1; i < highs.length - 1; i++) {
+    // Swing high
+    if (highs[i] > highs[i - 1] && highs[i] > highs[i + 1]) {
+      let strength = 1;
+      for (let j = start; j < highs.length; j++) {
+        if (Math.abs(highs[j] - highs[i]) / highs[i] < 0.005) strength++;
       }
+      levels.push({ price: highs[i], strength });
     }
-    levels.push({ price: sum / count, strength: count });
-    used.add(i);
+    // Swing low
+    if (lows[i] < lows[i - 1] && lows[i] < lows[i + 1]) {
+      let strength = 1;
+      for (let j = start; j < lows.length; j++) {
+        if (Math.abs(lows[j] - lows[i]) / lows[i] < 0.005) strength++;
+      }
+      levels.push({ price: lows[i], strength });
+    }
   }
-  return levels.sort((a, b) => b.strength - a.strength);
+  return levels.sort((a, b) => b.strength - a.strength).slice(0, 20);
 }

@@ -1,118 +1,124 @@
 /**
- * engineManager.ts
- * Bridges the Python engine (Termux localhost:8732) to the React Native UI.
- * Handles: polling, notifications, caching, status updates.
+ * engineManager.ts — Singleton engine manager
+ * Bridges BinanceEngine ↔ UI + notifications + SQLite
  */
 
-import notifee, { AndroidImportance, AndroidVisibility } from '@notifee/react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import {
-  startPythonEngine, stopPythonEngine,
-  type Signal, type EngineState,
-} from './pythonEngine';
+import { BinanceEngine, DEFAULT_PAIRS } from './websocket';
+import { saveSignal } from '../db/database';
+import { notifySignal, setupNotifications, requestNotificationPermission, registerBackgroundTask } from './backgroundService';
+import type { Signal, EngineStatus, MarketPulse, NearSignalPair } from '../shared/types';
 
-// ── State ─────────────────────────────────────────────────────────────────────
-let _engineState:    EngineState = { online: false, bootstrapping: false, trend: 'unknown', btcReason: '', pairs: 0 };
-let _signals:        Signal[]    = [];
-let _channelCreated              = false;
-let _notifiedIds     = new Set<string>();
+// ── Singleton ─────────────────────────────────────────────────────────────────
+let _engine: BinanceEngine | null = null;
+let _status: EngineStatus = { connected: false, bootstrapped: false, pairs: 0, streams: 0, mode: 'SHORT', marketTrend: 'bearish', btcPrice: 0, lastUpdate: 0 };
+let _signals: Signal[] = [];
+const _notifiedIds = new Set<string>();
 
-// ── Listeners ─────────────────────────────────────────────────────────────────
-type StatusListener  = (s: EngineState) => void;
-type SignalsListener = (s: Signal[]) => void;
-const _statusListeners:  StatusListener[]  = [];
-const _signalsListeners: SignalsListener[] = [];
+type StatusListener  = (s: EngineStatus) => void;
+type SignalListener  = (s: Signal[])     => void;
+const _statusListeners: StatusListener[] = [];
+const _signalListeners: SignalListener[] = [];
 
-export function onEngineStatus(cb: StatusListener):  () => void {
+// ── Exported getters ──────────────────────────────────────────────────────────
+export function getEngineInstance():   BinanceEngine | null { return _engine; }
+export function getEngineStatus():     EngineStatus         { return _status; }
+export function getSignals():          Signal[]             { return _signals; }
+export function getMarketPulse():      MarketPulse | null   { return _engine?.getMarketPulse() ?? null; }
+export function getNearSignals(n = 5): NearSignalPair[]     { return _engine?.getNearSignals(n) ?? []; }
+
+// ── Subscriptions ─────────────────────────────────────────────────────────────
+export function onEngineStatus(cb: StatusListener): () => void {
   _statusListeners.push(cb);
-  cb(_engineState);
-  return () => { const i = _statusListeners.indexOf(cb); if (i>=0) _statusListeners.splice(i,1); };
+  cb(_status);
+  return () => { const i = _statusListeners.indexOf(cb); if (i >= 0) _statusListeners.splice(i, 1); };
 }
-export function onSignals(cb: SignalsListener): () => void {
-  _signalsListeners.push(cb);
+
+export function onSignals(cb: SignalListener): () => void {
+  _signalListeners.push(cb);
   cb(_signals);
-  return () => { const i = _signalsListeners.indexOf(cb); if (i>=0) _signalsListeners.splice(i,1); };
+  return () => { const i = _signalListeners.indexOf(cb); if (i >= 0) _signalListeners.splice(i, 1); };
 }
 
-export function getEngineState(): EngineState { return _engineState; }
-export function getSignals():     Signal[]    { return _signals; }
-
-// ── Notification channel ──────────────────────────────────────────────────────
-async function ensureChannel(): Promise<void> {
-  if (_channelCreated) return;
-  await notifee.createChannel({
-    id:         'signals',
-    name:       'Trading Signals',
-    importance: AndroidImportance.HIGH,
-    visibility: AndroidVisibility.PUBLIC,
-    vibration:  true,
-    sound:      'default',
-  });
-  _channelCreated = true;
-}
-
-// ── Notify for new signal ─────────────────────────────────────────────────────
-async function notifySignal(sig: Signal): Promise<void> {
-  if (_notifiedIds.has(sig.id)) return;
-  _notifiedIds.add(sig.id);
-  await ensureChannel();
-
-  const isUrgent = sig.tier === 'GOLDEN' && sig.confidence >= 85;
-  const isHot    = sig.tier === 'GOLDEN' && sig.confidence >= 75;
-  const dir      = sig.type === 'LONG' ? '📈 LONG' : '📉 SHORT';
-  const pair     = sig.pair.replace('USDT', '/USDT');
-  const fmt      = (n: number) => n >= 1000 ? n.toLocaleString('en-US', {maximumFractionDigits:2}) : n.toFixed(4);
-
-  await notifee.displayNotification({
-    id:    sig.id,
-    title: isUrgent ? `🚨 URGENT ${dir} — ${pair} ${sig.confidence}%`
-           : isHot  ? `🔥 ${dir} ${pair} — ${sig.confidence}% ${sig.tier}`
-                    : `${dir} ${pair} · ${sig.timeframe} · ${sig.confidence}%`,
-    body:  `Entry $${fmt(sig.entry)}  SL $${fmt(sig.stopLoss)}  TP $${fmt(sig.takeProfit)}  RR ${sig.riskReward.toFixed(1)}x`,
-    android: {
-      channelId:  'signals',
-      importance: isUrgent ? AndroidImportance.HIGH : AndroidImportance.DEFAULT,
-      pressAction: { id: 'default' },
-      smallIcon:   'ic_notification',
-      color:       sig.type === 'LONG' ? '#3fb950' : '#f85149',
-    },
-  });
-
-  // Second notification for URGENT
-  if (isUrgent) {
-    setTimeout(() => {
-      notifee.displayNotification({
-        id:    `${sig.id}_2`,
-        title: `🚨 DON'T MISS — ${dir} ${pair}`,
-        body:  `${sig.tier} · ${sig.reasons?.slice(0,2).join(' · ') ?? ''}`,
-        android: { channelId: 'signals', importance: AndroidImportance.HIGH, pressAction: { id: 'default' } },
-      });
-    }, 2500);
-  }
-}
-
-// ── Handle signals from engine ────────────────────────────────────────────────
-function handleSignals(signals: Signal[]): void {
-  _signals = signals;
-  _signalsListeners.forEach(cb => cb(signals));
-  // Notify new signals
-  signals.forEach(sig => notifySignal(sig));
-}
-
-// ── Handle status from engine ─────────────────────────────────────────────────
-function handleStatus(state: EngineState): void {
-  _engineState = state;
-  _statusListeners.forEach(cb => cb(state));
-}
-
-// ── Public API ────────────────────────────────────────────────────────────────
+// ── Start / Stop ──────────────────────────────────────────────────────────────
 export async function startEngine(): Promise<void> {
-  await ensureChannel();
-  startPythonEngine(handleSignals, handleStatus);
-  console.log('[Manager] Python engine polling started');
+  if (_engine) return;   // already running
+
+  // Setup notifications
+  await setupNotifications();
+  await requestNotificationPermission();
+
+  // Register background task (keeps engine alive when screen off)
+  await registerBackgroundTask();
+
+  _engine = new BinanceEngine(handleSignal, handleStatus);
+  await _engine.start(DEFAULT_PAIRS);
+  console.log('[Manager] Engine started ✓');
 }
 
 export function stopEngine(): void {
-  stopPythonEngine();
+  _engine?.stop();
+  _engine = null;
   console.log('[Manager] Engine stopped');
+}
+
+// ── Signal handler ────────────────────────────────────────────────────────────
+async function handleSignal(sig: Signal): Promise<void> {
+  // Dedup
+  if (_notifiedIds.has(sig.id)) return;
+  _notifiedIds.add(sig.id);
+
+  // Save to SQLite
+  await saveSignal(sig).catch(e => console.warn('[Manager] Save signal failed:', e));
+
+  // Push notification
+  await notifySignal(sig).catch(e => console.warn('[Manager] Notify failed:', e));
+
+  // Update in-memory list (most recent first, max 100)
+  _signals = [sig, ..._signals.filter(s => s.id !== sig.id)].slice(0, 100);
+  _signalListeners.forEach(cb => cb(_signals));
+}
+
+// ── Status handler ────────────────────────────────────────────────────────────
+function handleStatus(s: EngineStatus): void {
+  _status = s;
+  _statusListeners.forEach(cb => cb(s));
+}
+
+// ── Load signals from DB on startup ──────────────────────────────────────────
+export async function loadSignalsFromDB(): Promise<Signal[]> {
+  const { getRecentSignals } = await import('../db/database');
+  const dbSignals = await getRecentSignals(100);
+  _signals = dbSignals;
+  _signalListeners.forEach(cb => cb(_signals));
+  return dbSignals;
+}
+
+// ── Update signal outcome (trailing stop checker) ─────────────────────────────
+export async function checkOutcomes(): Promise<void> {
+  if (!_engine) return;
+  const { getPendingSignals, updateSignalOutcome } = await import('../db/database');
+  const pending = await getPendingSignals();
+
+  for (const sig of pending) {
+    const candles = _engine.getCandles(sig.pair, sig.timeframe);
+    if (candles.length === 0) continue;
+    const latestPrice = candles[candles.length - 1].close;
+    const isLong = sig.type === 'LONG';
+
+    // Check SL hit
+    const slHit = isLong ? latestPrice <= sig.stopLoss : latestPrice >= sig.stopLoss;
+    // Check TP hit
+    const tpHit = isLong ? latestPrice >= sig.takeProfit : latestPrice <= sig.takeProfit;
+    // Expired after 7 days
+    const expired = Date.now() - sig.timestamp > 7 * 24 * 60 * 60 * 1000;
+
+    if (tpHit) {
+      const rr = parseFloat(sig.riskReward.toFixed(2));
+      await updateSignalOutcome(sig.id, 'WIN', latestPrice, rr);
+    } else if (slHit) {
+      await updateSignalOutcome(sig.id, 'LOSS', latestPrice, -1.0);
+    } else if (expired) {
+      await updateSignalOutcome(sig.id, 'EXPIRED', latestPrice, 0);
+    }
+  }
 }

@@ -10,3 +10,11 @@ build/
 *.iml
 .DS_Store
 *.log
+node_modules/
+.expo/
+dist/
+*.apk
+*.aab
+*.ipa
+android/app/build/
+ios/build/

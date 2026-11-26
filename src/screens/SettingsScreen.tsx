@@ -1,289 +1,157 @@
-/**
- * SettingsScreen.tsx — App settings
- */
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, Switch, TouchableOpacity, ScrollView, Alert } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { clearCandleCache } from '../db/database';
+import { stopEngine, startEngine, getEngineStatus } from '../engine/engineManager';
+import type { AppSettings } from '../shared/types';
+import { DEFAULT_SETTINGS } from '../shared/types';
+import { COLORS, SPACING, RADIUS } from '../shared/theme';
 
-import React, { useState, useEffect, useCallback } from 'react';
-import {
-  View, Text, ScrollView, StyleSheet, Switch,
-  TouchableOpacity, TextInput, ActivityIndicator, Alert,
-} from 'react-native';
-import { getSettings, updateSettings, PROFITABLE_PAIRS } from '../engine/engineManager';
-import type { UserSettings, Timeframe, SignalTier } from '../shared/types';
-import { COLORS, FONTS } from '../shared/theme';
+const SETTINGS_KEY = 'app_settings_v1';
 
-const ENGINE_TIMEFRAMES: Timeframe[] = ['15m', '30m', '4h', '6h'];
-const TIER_OPTIONS: SignalTier[]     = ['GOLDEN', 'SILVER', 'NORMAL'];
-
-export default function SettingsScreen() {
-  const [settings,   setSettings]   = useState<UserSettings>(getSettings());
-  const [pairFilter, setPairFilter] = useState('');
-  const [saving,     setSaving]     = useState(false);
-  const [saved,      setSaved]      = useState(false);
-
-  const displayPairs = PROFITABLE_PAIRS.filter(p =>
-    p.toLowerCase().includes(pairFilter.toLowerCase().replace('/', '').replace('usdt', ''))
-    || pairFilter === ''
-  );
-
-  const togglePair = (pair: string) => {
-    setSettings(prev => ({
-      ...prev,
-      activePairs: prev.activePairs.includes(pair)
-        ? prev.activePairs.length > 1 ? prev.activePairs.filter(p => p !== pair) : prev.activePairs
-        : [...prev.activePairs, pair],
-    }));
-  };
-
-  const toggleTimeframe = (tf: Timeframe) => {
-    setSettings(prev => ({
-      ...prev,
-      activeTimeframes: prev.activeTimeframes.includes(tf)
-        ? prev.activeTimeframes.length > 1 ? prev.activeTimeframes.filter(t => t !== tf) : prev.activeTimeframes
-        : [...prev.activeTimeframes, tf],
-    }));
-  };
-
-  const handleSave = async () => {
-    setSaving(true);
-    await updateSettings(settings);
-    setSaving(false);
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
-  };
-
-  const handleSelectAll  = () => setSettings(p => ({ ...p, activePairs: [...PROFITABLE_PAIRS] }));
-  const handleClearPairs = () => setSettings(p => ({ ...p, activePairs: PROFITABLE_PAIRS.slice(0, 1) }));
-
-  const activePairs = settings.activePairs.length > 0
-    ? settings.activePairs
-    : PROFITABLE_PAIRS;
-
+function Row({ label, sub, right }: { label: string; sub?: string; right: React.ReactNode }) {
   return (
-    <ScrollView style={s.container} showsVerticalScrollIndicator={false}>
-      {/* Header */}
-      <View style={s.header}>
-        <Text style={s.headerTitle}>Settings</Text>
+    <View style={styles.row}>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.rowLabel}>{label}</Text>
+        {sub && <Text style={styles.rowSub}>{sub}</Text>}
       </View>
-
-      {/* Timeframes */}
-      <Section title="⏱ Timeframes" subtitle="Engine supports 15m · 30m · 4h · 6h">
-        <View style={s.chipRow}>
-          {ENGINE_TIMEFRAMES.map(tf => {
-            const active = settings.activeTimeframes.includes(tf);
-            return (
-              <TouchableOpacity
-                key={tf}
-                style={[s.chip, active && s.chipActive]}
-                onPress={() => toggleTimeframe(tf)}
-              >
-                <Text style={[s.chipText, active && s.chipTextActive]}>{tf.toUpperCase()}</Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-      </Section>
-
-      {/* Min Tier */}
-      <Section title="🏆 Minimum Tier" subtitle="GOLDEN = 82% WR · SILVER = 54% · NORMAL = 33%">
-        <View style={s.chipRow}>
-          {TIER_OPTIONS.map(tier => {
-            const active = settings.minTier === tier;
-            const color  = tier === 'GOLDEN' ? '#FFD700' : tier === 'SILVER' ? '#C0C0C0' : COLORS.accent;
-            return (
-              <TouchableOpacity
-                key={tier}
-                style={[s.chip, active && { ...s.chipActive, borderColor: color }]}
-                onPress={() => setSettings(p => ({ ...p, minTier: tier }))}
-              >
-                <Text style={[s.chipText, active && { color }]}>
-                  {tier === 'GOLDEN' ? '🏆' : tier === 'SILVER' ? '🥈' : '⚡'} {tier}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-        <Text style={s.hint}>Recommended: GOLDEN only for best win rate</Text>
-      </Section>
-
-      {/* Confidence threshold */}
-      <Section title="🎯 Min Confidence" subtitle={`Only show signals ≥ ${settings.confidenceThreshold}%`}>
-        <View style={s.sliderRow}>
-          {[60, 65, 70, 75, 80, 85, 90].map(v => {
-            const active = settings.confidenceThreshold === v;
-            return (
-              <TouchableOpacity
-                key={v}
-                style={[s.chip, active && s.chipActive]}
-                onPress={() => setSettings(p => ({ ...p, confidenceThreshold: v }))}
-              >
-                <Text style={[s.chipText, active && s.chipTextActive]}>{v}%</Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-      </Section>
-
-      {/* Notifications */}
-      <Section title="🔔 Alerts">
-        <View style={s.toggleRow}>
-          <View>
-            <Text style={s.toggleLabel}>Push Notifications</Text>
-            <Text style={s.toggleSub}>Notify when new signal fires</Text>
-          </View>
-          <Switch
-            value={settings.notificationsEnabled}
-            onValueChange={v => setSettings(p => ({ ...p, notificationsEnabled: v }))}
-            trackColor={{ false: COLORS.border, true: COLORS.accent }}
-            thumbColor={settings.notificationsEnabled ? '#fff' : '#888'}
-          />
-        </View>
-        <View style={[s.toggleRow, { marginTop: 8 }]}>
-          <View>
-            <Text style={s.toggleLabel}>Sound Alerts</Text>
-            <Text style={s.toggleSub}>Play sound with notification</Text>
-          </View>
-          <Switch
-            value={settings.soundEnabled}
-            onValueChange={v => setSettings(p => ({ ...p, soundEnabled: v }))}
-            trackColor={{ false: COLORS.border, true: COLORS.accent }}
-            thumbColor={settings.soundEnabled ? '#fff' : '#888'}
-          />
-        </View>
-      </Section>
-
-      {/* Pairs */}
-      <Section
-        title="📈 Active Pairs"
-        subtitle={`${activePairs.length}/${PROFITABLE_PAIRS.length} selected`}
-        action={
-          <View style={s.pairActions}>
-            <TouchableOpacity style={s.smallBtn} onPress={handleSelectAll}>
-              <Text style={s.smallBtnText}>All</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={[s.smallBtn, s.smallBtnGhost]} onPress={handleClearPairs}>
-              <Text style={[s.smallBtnText, { color: COLORS.textMuted }]}>Clear</Text>
-            </TouchableOpacity>
-          </View>
-        }
-      >
-        <TextInput
-          style={s.searchInput}
-          placeholder="Search pairs… BTC, ETH, PEPE"
-          placeholderTextColor={COLORS.textMuted}
-          value={pairFilter}
-          onChangeText={setPairFilter}
-          autoCapitalize="none"
-        />
-        <View style={s.pairGrid}>
-          {displayPairs.slice(0, 80).map(pair => {
-            const active = activePairs.includes(pair);
-            return (
-              <TouchableOpacity
-                key={pair}
-                style={[s.pairChip, active && s.pairChipActive]}
-                onPress={() => togglePair(pair)}
-              >
-                <Text style={[s.pairChipText, active && s.pairChipTextActive]}>
-                  {pair.replace('USDT', '')}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-          {displayPairs.length > 80 && (
-            <View style={s.pairChip}>
-              <Text style={s.pairChipText}>+{displayPairs.length - 80} more</Text>
-            </View>
-          )}
-        </View>
-      </Section>
-
-      {/* Summary */}
-      <View style={s.summary}>
-        <Text style={s.summaryText}>
-          Monitoring{' '}
-          <Text style={s.summaryHighlight}>{activePairs.length} pairs</Text>
-          {' '}×{' '}
-          <Text style={s.summaryHighlight}>{settings.activeTimeframes.length} timeframes</Text>
-          {' '}= {activePairs.length * settings.activeTimeframes.length} streams
-        </Text>
-      </View>
-
-      {/* Save button */}
-      <TouchableOpacity
-        style={[s.saveBtn, saved && s.saveBtnSuccess]}
-        onPress={handleSave}
-        disabled={saving}
-      >
-        {saving
-          ? <ActivityIndicator color="#fff" />
-          : <Text style={s.saveBtnText}>{saved ? '✓ Saved' : 'Save Settings'}</Text>
-        }
-      </TouchableOpacity>
-
-      <View style={{ height: 40 }} />
-    </ScrollView>
-  );
-}
-
-// ─── Section wrapper ──────────────────────────────────────────────────────────
-function Section({ title, subtitle, children, action }: {
-  title: string; subtitle?: string; children: React.ReactNode; action?: React.ReactNode;
-}) {
-  return (
-    <View style={s.section}>
-      <View style={s.sectionHeader}>
-        <View>
-          <Text style={s.sectionTitle}>{title}</Text>
-          {subtitle && <Text style={s.sectionSub}>{subtitle}</Text>}
-        </View>
-        {action}
-      </View>
-      {children}
+      {right}
     </View>
   );
 }
 
-const s = StyleSheet.create({
-  container:          { flex: 1, backgroundColor: COLORS.bg },
-  header:             { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 12,
-                        borderBottomWidth: 1, borderBottomColor: COLORS.border },
-  headerTitle:        { ...FONTS.bold, fontSize: 22, color: COLORS.text },
-  section:            { marginHorizontal: 12, marginTop: 16, backgroundColor: COLORS.surface,
-                        borderRadius: 14, padding: 16, borderWidth: 1, borderColor: COLORS.border },
-  sectionHeader:      { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 },
-  sectionTitle:       { ...FONTS.bold, fontSize: 15, color: COLORS.text },
-  sectionSub:         { ...FONTS.regular, fontSize: 12, color: COLORS.textMuted, marginTop: 2 },
-  chipRow:            { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip:               { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20,
-                        borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.bg },
-  chipActive:         { borderColor: COLORS.accent, backgroundColor: 'rgba(88,166,255,0.12)' },
-  chipText:           { ...FONTS.medium, fontSize: 13, color: COLORS.textMuted },
-  chipTextActive:     { color: COLORS.accent },
-  hint:               { ...FONTS.regular, fontSize: 11, color: COLORS.textMuted, marginTop: 8 },
-  sliderRow:          { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  toggleRow:          { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  toggleLabel:        { ...FONTS.medium, fontSize: 14, color: COLORS.text },
-  toggleSub:          { ...FONTS.regular, fontSize: 12, color: COLORS.textMuted, marginTop: 2 },
-  pairActions:        { flexDirection: 'row', gap: 8 },
-  smallBtn:           { paddingHorizontal: 12, paddingVertical: 4, borderRadius: 8,
-                        backgroundColor: COLORS.accent },
-  smallBtnGhost:      { backgroundColor: 'transparent', borderWidth: 1, borderColor: COLORS.border },
-  smallBtnText:       { ...FONTS.medium, fontSize: 12, color: '#fff' },
-  searchInput:        { backgroundColor: COLORS.bg, borderWidth: 1, borderColor: COLORS.border,
-                        borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8,
-                        color: COLORS.text, fontSize: 13, marginBottom: 10 },
-  pairGrid:           { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  pairChip:           { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8,
-                        borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.bg },
-  pairChipActive:     { borderColor: COLORS.accent, backgroundColor: 'rgba(88,166,255,0.12)' },
-  pairChipText:       { ...FONTS.medium, fontSize: 11, color: COLORS.textMuted },
-  pairChipTextActive: { color: COLORS.accent },
-  summary:            { margin: 12, padding: 14, backgroundColor: COLORS.surface,
-                        borderRadius: 12, borderWidth: 1, borderColor: COLORS.border },
-  summaryText:        { ...FONTS.regular, fontSize: 13, color: COLORS.textMuted, textAlign: 'center' },
-  summaryHighlight:   { ...FONTS.bold, color: COLORS.accent },
-  saveBtn:            { marginHorizontal: 12, marginTop: 8, backgroundColor: COLORS.accent,
-                        borderRadius: 12, paddingVertical: 15, alignItems: 'center' },
-  saveBtnSuccess:     { backgroundColor: COLORS.profit },
-  saveBtnText:        { ...FONTS.bold, fontSize: 16, color: '#fff' },
+export default function SettingsScreen() {
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const status = getEngineStatus();
+
+  useEffect(() => {
+    AsyncStorage.getItem(SETTINGS_KEY).then(v => {
+      if (v) setSettings({ ...DEFAULT_SETTINGS, ...JSON.parse(v) });
+    });
+  }, []);
+
+  const save = async (patch: Partial<AppSettings>) => {
+    const updated = { ...settings, ...patch };
+    setSettings(updated);
+    await AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(updated));
+  };
+
+  const handleClearCache = () => {
+    Alert.alert('Clear Candle Cache', 'This will delete all cached candle data. The app will re-fetch everything from Binance on next start. Continue?', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Clear', style: 'destructive', onPress: async () => { await clearCandleCache(); Alert.alert('Done', 'Cache cleared.'); } },
+    ]);
+  };
+
+  const handleRestartEngine = () => {
+    Alert.alert('Restart Engine', 'Stop and restart the signal engine?', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Restart', onPress: async () => { stopEngine(); await new Promise(r => setTimeout(r, 1000)); await startEngine(); Alert.alert('Done', 'Engine restarted.'); } },
+    ]);
+  };
+
+  return (
+    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 100 }}>
+
+      {/* Engine status */}
+      <View style={styles.statusCard}>
+        <View style={[styles.statusDot, { backgroundColor: status.connected && status.bootstrapped ? COLORS.profit : COLORS.loss }]} />
+        <View>
+          <Text style={styles.statusTitle}>Signal Engine</Text>
+          <Text style={styles.statusSub}>
+            {status.bootstrapped ? `${status.pairs} pairs · ${status.streams} streams · ${status.mode} mode` : 'Starting up…'}
+          </Text>
+        </View>
+      </View>
+
+      {/* Signal settings */}
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Signal Settings</Text>
+
+        <Row label="Notifications" sub="Alert when signal fires"
+          right={<Switch value={settings.enableNotifications} onValueChange={v => save({ enableNotifications: v })}
+            thumbColor={settings.enableNotifications ? COLORS.profit : COLORS.textDim}
+            trackColor={{ false: COLORS.border, true: COLORS.profit + '60' }} />} />
+
+        <Row label="Sound Alerts" sub="Play sound with notification"
+          right={<Switch value={settings.enableSound} onValueChange={v => save({ enableSound: v })}
+            thumbColor={settings.enableSound ? COLORS.profit : COLORS.textDim}
+            trackColor={{ false: COLORS.border, true: COLORS.profit + '60' }} />} />
+
+        <Row label="LONG Signals" sub="Bull EMA Pullback strategy"
+          right={<Switch value={settings.enableLong} onValueChange={v => save({ enableLong: v })}
+            thumbColor={settings.enableLong ? COLORS.profit : COLORS.textDim}
+            trackColor={{ false: COLORS.border, true: COLORS.profit + '60' }} />} />
+
+        <Row label="SHORT Signals" sub="Bear EMA Pullback strategy"
+          right={<Switch value={settings.enableShort} onValueChange={v => save({ enableShort: v })}
+            thumbColor={settings.enableShort ? COLORS.loss : COLORS.textDim}
+            trackColor={{ false: COLORS.border, true: COLORS.loss + '60' }} />} />
+      </View>
+
+      {/* Confidence threshold */}
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Confidence Threshold</Text>
+        <Row label="Min Confidence" sub="Signals below this are blocked"
+          right={
+            <View style={styles.threshRow}>
+              {[65, 70, 75, 80, 85].map(v => (
+                <TouchableOpacity key={v} style={[styles.threshBtn, settings.confidenceThreshold === v && styles.threshBtnActive]} onPress={() => save({ confidenceThreshold: v })}>
+                  <Text style={[styles.threshText, settings.confidenceThreshold === v && styles.threshTextActive]}>{v}%</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          } />
+        <Text style={styles.threshNote}>Recommended: 70%. Lower = more signals, less accurate. Higher = fewer signals, more precise.</Text>
+      </View>
+
+      {/* Info */}
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Engine Info</Text>
+        <Row label="Strategies"      sub="EMA Bear + Bull Pullback"             right={<Text style={styles.infoVal}>4h + 6h</Text>} />
+        <Row label="ML Threshold"    sub="Weighted feature scorer"              right={<Text style={styles.infoVal}>0.60</Text>} />
+        <Row label="Pairs Monitored" sub="Top liquid USDT futures"              right={<Text style={styles.infoVal}>{status.pairs || '—'}</Text>} />
+        <Row label="Candle Streams"  sub="Loaded in RAM"                        right={<Text style={styles.infoVal}>{status.streams || '—'}</Text>} />
+        <Row label="Background Scan" sub="Every 15 min even when screen off"    right={<Text style={[styles.infoVal,{color:COLORS.profit}]}>✓ On</Text>} />
+      </View>
+
+      {/* Actions */}
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Actions</Text>
+        <TouchableOpacity style={styles.actionBtn} onPress={handleRestartEngine}>
+          <Text style={styles.actionText}>🔄  Restart Engine</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={[styles.actionBtn, styles.dangerBtn]} onPress={handleClearCache}>
+          <Text style={[styles.actionText, { color: COLORS.loss }]}>🗑️  Clear Candle Cache</Text>
+        </TouchableOpacity>
+      </View>
+
+      <Text style={styles.footer}>Crypto Signal Pro v1.0 · By AD Veeha · Pakistan</Text>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container:     { flex: 1, backgroundColor: COLORS.bg },
+  statusCard:    { flexDirection: 'row', alignItems: 'center', gap: SPACING.md, margin: SPACING.md, backgroundColor: COLORS.surface, borderRadius: RADIUS.lg, padding: SPACING.md, borderWidth: 1, borderColor: COLORS.border },
+  statusDot:     { width: 12, height: 12, borderRadius: 6 },
+  statusTitle:   { fontSize: 14, fontWeight: '700', color: COLORS.text },
+  statusSub:     { fontSize: 11, color: COLORS.textMuted, marginTop: 2 },
+  section:       { marginHorizontal: SPACING.md, marginBottom: SPACING.md, backgroundColor: COLORS.surface, borderRadius: RADIUS.lg, borderWidth: 1, borderColor: COLORS.border, overflow: 'hidden' },
+  sectionTitle:  { fontSize: 11, color: COLORS.textMuted, textTransform: 'uppercase', letterSpacing: 0.6, fontWeight: '600', padding: SPACING.md, paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: COLORS.borderSubtle },
+  row:           { flexDirection: 'row', alignItems: 'center', padding: SPACING.md, borderBottomWidth: 1, borderBottomColor: COLORS.borderSubtle },
+  rowLabel:      { fontSize: 14, color: COLORS.text, fontWeight: '500' },
+  rowSub:        { fontSize: 11, color: COLORS.textMuted, marginTop: 1 },
+  infoVal:       { fontSize: 13, color: COLORS.textSecond, fontWeight: '600' },
+  threshRow:     { flexDirection: 'row', gap: 4 },
+  threshBtn:     { borderRadius: RADIUS.sm, paddingHorizontal: 7, paddingVertical: 4, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.card },
+  threshBtnActive:{ backgroundColor: COLORS.accent + '20', borderColor: COLORS.accent },
+  threshText:    { fontSize: 11, color: COLORS.textMuted, fontWeight: '600' },
+  threshTextActive:{ color: COLORS.accent },
+  threshNote:    { fontSize: 11, color: COLORS.textDim, padding: SPACING.md, paddingTop: 4, lineHeight: 16 },
+  actionBtn:     { padding: SPACING.md, borderBottomWidth: 1, borderBottomColor: COLORS.borderSubtle },
+  dangerBtn:     { borderBottomWidth: 0 },
+  actionText:    { fontSize: 14, color: COLORS.text },
+  footer:        { textAlign: 'center', color: COLORS.textDim, fontSize: 11, padding: SPACING.lg },
 });

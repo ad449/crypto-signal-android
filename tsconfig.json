@@ -1,14 +1,14 @@
 {
-  "extends": "@react-native/typescript-config/tsconfig.json",
+  "extends": "expo/tsconfig.base",
   "compilerOptions": {
-    "baseUrl": ".",
-    "types": [],
+    "strict": true,
+    "baseUrl": "./src",
     "paths": {
-      "@engine/*": ["src/engine/*"],
-      "@screens/*": ["src/screens/*"],
-      "@components/*": ["src/components/*"],
-      "@shared/*": ["src/shared/*"]
+      "@engine/*":     ["engine/*"],
+      "@screens/*":    ["screens/*"],
+      "@components/*": ["components/*"],
+      "@shared/*":     ["shared/*"],
+      "@db/*":         ["db/*"]
     }
-  },
-  "exclude": ["node_modules", "android", "ios"]
+  }
 }
