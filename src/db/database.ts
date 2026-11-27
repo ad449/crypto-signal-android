@@ -4,7 +4,7 @@
  * Ports db.py candle_cache logic for instant cold-start.
  */
 
-import * as SQLite from 'expo-sqlite/legacy';
+import * as SQLite from 'expo-sqlite';
 import type { Signal, Candle } from '../shared/types';
 
 let _db: SQLite.SQLiteDatabase | null = null;
