@@ -4,9 +4,11 @@
  */
 
 import { BinanceEngine, DEFAULT_PAIRS } from './websocket';
-import { saveSignal } from '../db/database';
+import { saveSignal, getRecentSignals, getPendingSignals, updateSignalOutcome } from '../db/database';
 import { notifySignal, setupNotifications, requestNotificationPermission, registerBackgroundTask } from './backgroundService';
+import { DemoTrader } from './demoTrader';
 import type { Signal, EngineStatus, MarketPulse, NearSignalPair } from '../shared/types';
+import type { DemoSnapshot } from './demoTrader';
 
 // ── Singleton ─────────────────────────────────────────────────────────────────
 let _engine: BinanceEngine | null = null;
@@ -52,7 +54,11 @@ export async function startEngine(): Promise<void> {
 
   _engine = new BinanceEngine(handleSignal, handleStatus);
   await _engine.start(DEFAULT_PAIRS);
-  console.log('[Manager] Engine started ✓');
+
+  // Load demo account and start position checker
+  await DemoTrader.load();
+  DemoTrader.startChecker();
+  console.log('[Manager] Engine + Demo trader started ✓');
 }
 
 export function stopEngine(): void {
@@ -70,6 +76,12 @@ async function handleSignal(sig: Signal): Promise<void> {
   // Save to SQLite
   await saveSignal(sig).catch(e => console.warn('[Manager] Save signal failed:', e));
 
+  // Auto demo trade — $200 paper account, $10 margin x 5x leverage
+  const demoResult = DemoTrader.openPosition(sig);
+  if (demoResult.success) {
+    console.log(`[Manager] Demo trade opened: ${sig.type} ${sig.pair} ${sig.timeframe}`);
+  }
+
   // Push notification
   await notifySignal(sig).catch(e => console.warn('[Manager] Notify failed:', e));
 
@@ -86,7 +98,7 @@ function handleStatus(s: EngineStatus): void {
 
 // ── Load signals from DB on startup ──────────────────────────────────────────
 export async function loadSignalsFromDB(): Promise<Signal[]> {
-  const { getRecentSignals } = await import('../db/database');
+  // getRecentSignals already imported as static
   const dbSignals = await getRecentSignals(100);
   _signals = dbSignals;
   _signalListeners.forEach(cb => cb(_signals));
@@ -96,7 +108,7 @@ export async function loadSignalsFromDB(): Promise<Signal[]> {
 // ── Update signal outcome (trailing stop checker) ─────────────────────────────
 export async function checkOutcomes(): Promise<void> {
   if (!_engine) return;
-  const { getPendingSignals, updateSignalOutcome } = await import('../db/database');
+  // getPendingSignals, updateSignalOutcome already imported as static
   const pending = await getPendingSignals();
 
   for (const sig of pending) {
@@ -121,4 +133,11 @@ export async function checkOutcomes(): Promise<void> {
       await updateSignalOutcome(sig.id, 'EXPIRED', latestPrice, 0);
     }
   }
+}
+
+// ── Demo Trading exports ──────────────────────────────────────────────────────
+export function getDemoSnapshot(): DemoSnapshot { return DemoTrader.getSnapshot(); }
+export function resetDemoAccount(): void { DemoTrader.reset(); }
+export function closeDemoPosition(id: string, price: number): boolean {
+  return DemoTrader.closePositionById(id, price, 'manual');
 }

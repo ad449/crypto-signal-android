@@ -10,6 +10,7 @@ import { startEngine, onEngineStatus, loadSignalsFromDB, checkOutcomes } from '.
 import SignalsScreen     from './screens/SignalsScreen';
 import PerformanceScreen from './screens/PerformanceScreen';
 import MarketScreen      from './screens/MarketScreen';
+import DemoScreen        from './screens/DemoScreen';
 import SettingsScreen    from './screens/SettingsScreen';
 import type { EngineStatus } from './shared/types';
 import { COLORS } from './shared/theme';
@@ -39,7 +40,8 @@ function LoadingScreen() {
 }
 
 export default function App() {
-  const [ready, setReady]   = useState(false);
+  const [ready, setReady]           = useState(false);
+  const [startupGrace, setGrace]    = useState(true);  // never show red for first 20s
   const [status, setStatus] = useState<EngineStatus>({
     connected: false, bootstrapped: false, pairs: 0, streams: 0,
     mode: 'SHORT', marketTrend: 'bearish', btcPrice: 0, lastUpdate: 0,
@@ -58,6 +60,8 @@ export default function App() {
 
       // Show UI after 3s regardless (shows "warming up" state)
       setTimeout(() => setReady(true), 3000);
+      // Clear startup grace after 20s
+      setTimeout(() => setGrace(false), 20_000);
 
       // Check outcomes every 5 min
       const outcomeTimer = setInterval(() => checkOutcomes(), 5 * 60 * 1000);
@@ -93,16 +97,20 @@ export default function App() {
               tabBarInactiveTintColor: COLORS.textMuted,
               tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
               tabBarIcon: ({ color, focused }) => {
-                const icons: Record<string, string> = { Signals: '📡', Market: '🌍', Performance: '📊', Settings: '⚙️' };
+                const icons: Record<string, string> = { Signals: '📡', Market: '🌍', Performance: '📊', Demo: '💹', Settings: '⚙️' };
                 return (
                   <View style={{ alignItems: 'center', justifyContent: 'center' }}>
                     <Text style={{ fontSize: focused ? 22 : 20, opacity: focused ? 1 : 0.6 }}>{icons[route.name]}</Text>
-                    {/* Live dot on Signals tab */}
+                    {/* Live dot — green=live, yellow=loading, red=offline (only after grace) */}
                     {route.name === 'Signals' && (
                       <View style={{
                         position: 'absolute', top: -2, right: -6,
                         width: 7, height: 7, borderRadius: 4,
-                        backgroundColor: status.connected && status.bootstrapped ? COLORS.profit : COLORS.loss,
+                        backgroundColor: status.bootstrapped
+                          ? COLORS.profit
+                          : startupGrace
+                          ? COLORS.warning
+                          : COLORS.loss,
                       }} />
                     )}
                   </View>
@@ -113,6 +121,7 @@ export default function App() {
             <Tab.Screen name="Signals"     component={SignalsScreen} />
             <Tab.Screen name="Market"      component={MarketScreen} />
             <Tab.Screen name="Performance" component={PerformanceScreen} />
+            <Tab.Screen name="Demo"        component={DemoScreen} />
             <Tab.Screen name="Settings"    component={SettingsScreen} />
           </Tab.Navigator>
         </NavigationContainer>

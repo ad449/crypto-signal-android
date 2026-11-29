@@ -19,12 +19,12 @@ const ATR_SL_MULT      = 1.5;
 const TRAIL_ACTIVATE_R = 1.5;
 const TRAIL_DISTANCE_R = 0.5;
 const EMA20_SLOPE_MAX  = -0.005;   // must be declining
-const EMA20_SLOPE_FLOOR = -0.02;   // not too steep
-const ALLOWED_TF: Set<Timeframe> = new Set(['4h', '6h']);
+const EMA20_SLOPE_FLOOR = -0.03;   // not too steep (relaxed for 15m/30m)
+const ALLOWED_TF: Set<Timeframe> = new Set(['15m', '30m', '4h', '6h']);
 
-export function computeBearSignals(candles: Candle[], pair: string, timeframe: Timeframe, btcBearish: boolean): Signal[] {
+export function computeBearSignals(candles: Candle[], pair: string, timeframe: Timeframe, _btcBearish: boolean): Signal[] {
   if (!ALLOWED_TF.has(timeframe)) return [];
-  if (!btcBearish) return [];
+  // Allow ALL timeframes regardless of BTC direction — collect max data
   if (candles.length < 100) return [];
 
   const opens   = candles.map(c => c.open);

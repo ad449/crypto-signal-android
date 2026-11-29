@@ -7,6 +7,7 @@
 import type { Candle, Signal, Timeframe, EngineStatus } from '../shared/types';
 import { computeBullSignals } from './strategyBull';
 import { computeBearSignals } from './strategyBear';
+import { computeRSISignals } from './strategyRSI';
 import { ema, rsi, adx as calcAdx } from './indicators';
 import { classifyMarket, invalidateCache as invalidateMarketCache } from './marketClassifier';
 import { saveCandleCache, loadCandleCache, getCacheStaleness } from '../db/database';
@@ -20,8 +21,8 @@ const RECONNECT_BASE  = 10_000;
 const BOOTSTRAP_BATCH = 15;
 const BOOTSTRAP_DELAY = 300;
 
-const TF_LIMITS: Record<Timeframe, number> = { '15m': 900, '30m': 560, '4h': 262, '6h': 248 };
-const TIMEFRAMES: Timeframe[] = ['4h', '6h'];   // only scan 4h + 6h (strategy requirement)
+const TF_LIMITS: Record<Timeframe, number> = { '15m': 500, '30m': 400, '4h': 262, '6h': 248 };
+const TIMEFRAMES: Timeframe[] = ['15m', '30m', '4h', '6h'];   // ALL timeframes for max data
 
 export type SignalCallback  = (sig: Signal) => void;
 export type StatusCallback  = (s: EngineStatus) => void;
@@ -370,12 +371,13 @@ export class BinanceEngine {
     // Update BTC trend on BTC candle close
     if (pair === 'BTCUSDT') this.updateBtcTrend().catch(() => {});
 
-    // Run strategies
+    // Run ALL strategies on ALL timeframes
     try {
       const bullSigs = computeBullSignals(store, pair, tf, this.btcBullish);
       const bearSigs = computeBearSignals(store, pair, tf, !this.btcBullish);
+      const rsiSigs  = computeRSISignals(store, pair, tf);
 
-      for (const sig of [...bullSigs, ...bearSigs]) {
+      for (const sig of [...bullSigs, ...bearSigs, ...rsiSigs]) {
         const dedupKey = `${sig.pair}_${sig.timeframe}_${sig.type}_${sig.candleTime}`;
         if (this.seenIds.has(dedupKey)) continue;
         this.seenIds.add(dedupKey);

@@ -22,9 +22,9 @@ const RSI_OS           = 33;
 const RSI_STRONG_OS    = 30;
 const RSI_EXTREME_OS   = 25;
 const RSI_LOOKBACK     = 3;
-const EMA20_SLOPE_MIN  = 0.005;   // must be rising for bull pullback
-const EMA20_SLOPE_MAX  = 0.02;    // not too steep
-const ALLOWED_TF: Set<Timeframe> = new Set(['4h', '6h']);
+const EMA20_SLOPE_MIN  = 0.003;   // must be rising for bull pullback (relaxed for 15m/30m)
+const EMA20_SLOPE_MAX  = 0.03;    // not too steep
+const ALLOWED_TF: Set<Timeframe> = new Set(['15m', '30m', '4h', '6h']);
 
 const TF_STEPS: Record<string, { h4: number; d1: number }> = {
   '15m': { h4: 16, d1: 96  },
@@ -33,9 +33,9 @@ const TF_STEPS: Record<string, { h4: number; d1: number }> = {
   '6h':  { h4: 1,  d1: 4   },
 };
 
-export function computeBullSignals(candles: Candle[], pair: string, timeframe: Timeframe, btcBullish: boolean): Signal[] {
+export function computeBullSignals(candles: Candle[], pair: string, timeframe: Timeframe, _btcBullish: boolean): Signal[] {
   if (!ALLOWED_TF.has(timeframe)) return [];
-  if (!btcBullish) return [];
+  // Allow ALL timeframes regardless of BTC direction — collect max data
   if (candles.length < 220) return [];
 
   const opens   = candles.map(c => c.open);

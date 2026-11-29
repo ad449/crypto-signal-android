@@ -25,7 +25,7 @@ export default function PerformanceScreen() {
   const load = useCallback(async () => {
     const data = await getPerformanceStats();
     setStats(data as unknown as PerformanceStats);
-    const { getRecentSignals } = await import('../db/database');
+    const { getRecentSignals } = require('../db/database');
     const sigs = await getRecentSignals(100);
     setOutcomes(sigs);
     setLoading(false);

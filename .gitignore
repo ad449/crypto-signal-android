@@ -1,20 +1,27 @@
+# Dependencies
 node_modules/
-android/build/
-android/.gradle/
+
+# Build outputs
 android/app/build/
-android/local.properties
-*.keystore
-.gradle/
-build/
-.idea/
-*.iml
-.DS_Store
-*.log
-node_modules/
-.expo/
-dist/
+android/.gradle/
+android/build/
 *.apk
 *.aab
 *.ipa
-android/app/build/
-ios/build/
+*.keystore
+
+# Expo
+.expo/
+dist/
+
+# Environment
+.env
+*.env.local
+google-services.json
+
+# OS
+.DS_Store
+*.log
+
+# Gradle cache
+.gradle/
