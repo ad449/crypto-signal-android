@@ -9,7 +9,7 @@ export interface Candle {
 }
 
 // ─── Signal ───────────────────────────────────────────────────────────────────
-export type Timeframe  = '15m' | '30m' | '4h' | '6h';
+export type Timeframe  = '15m' | '30m' | '1h' | '4h' | '6h';
 export type SignalType = 'LONG' | 'SHORT';
 export type SignalTier = 'NORMAL' | 'SILVER' | 'GOLDEN';
 export type SignalStatus = 'PENDING' | 'WIN' | 'LOSS' | 'EXPIRED';

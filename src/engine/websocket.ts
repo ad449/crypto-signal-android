@@ -1,4 +1,4 @@
-/**
+  /**
  * websocket.ts — Binance WebSocket engine with smart bootstrap
  * Connects directly to Binance — no server needed.
  * Loads candle cache from SQLite for instant cold start.
@@ -8,6 +8,9 @@ import type { Candle, Signal, Timeframe, EngineStatus } from '../shared/types';
 import { computeBullSignals } from './strategyBull';
 import { computeBearSignals } from './strategyBear';
 import { computeRSISignals } from './strategyRSI';
+import { computeMTFShortSignals } from './strategyMTFShort';
+import { computePumpExhaustionSignals } from './strategyPumpExhaustion';
+import { computeVolumeSpikeSignals, clearVolumeSpikerCooldowns } from './strategyVolumeSpike';
 import { ema, rsi, adx as calcAdx } from './indicators';
 import { classifyMarket, invalidateCache as invalidateMarketCache } from './marketClassifier';
 import { saveCandleCache, loadCandleCache, getCacheStaleness } from '../db/database';
@@ -21,8 +24,8 @@ const RECONNECT_BASE  = 10_000;
 const BOOTSTRAP_BATCH = 15;
 const BOOTSTRAP_DELAY = 300;
 
-const TF_LIMITS: Record<Timeframe, number> = { '15m': 500, '30m': 400, '4h': 262, '6h': 248 };
-const TIMEFRAMES: Timeframe[] = ['15m', '30m', '4h', '6h'];   // ALL timeframes for max data
+const TF_LIMITS: Record<Timeframe, number> = { '15m': 500, '30m': 400, '1h': 500, '4h': 262, '6h': 248 };
+const TIMEFRAMES: Timeframe[] = ['15m', '4h', '6h', '1h'];  // added 1h for MTF Short strategy
 
 export type SignalCallback  = (sig: Signal) => void;
 export type StatusCallback  = (s: EngineStatus) => void;
@@ -66,6 +69,7 @@ export class BinanceEngine {
   async start(pairs: string[] = DEFAULT_PAIRS): Promise<void> {
     this.pairs   = pairs;
     this.running = true;
+    clearVolumeSpikerCooldowns(); // reset spike cooldowns on each start
     this.emitStatus();
     await this.smartBootstrap();
     this.connectWs();
@@ -377,7 +381,23 @@ export class BinanceEngine {
       const bearSigs = computeBearSignals(store, pair, tf, !this.btcBullish);
       const rsiSigs  = computeRSISignals(store, pair, tf);
 
-      for (const sig of [...bullSigs, ...bearSigs, ...rsiSigs]) {
+      // ── New strategies ──────────────────────────────────────────────────
+      // MTF Short: fires on 1h, needs 4h candles too
+      const mtfSigs: Signal[] = tf === '1h'
+        ? computeMTFShortSignals(store, this.candleStore.get(`${pair}_4h`) ?? [], pair)
+        : [];
+
+      // Pump Exhaustion SHORT: fires on 4h only
+      const pumpSigs: Signal[] = tf === '4h'
+        ? computePumpExhaustionSignals(store, pair, tf)
+        : [];
+
+      // Volume Spike LONG: fires on 15m only, NO ML filter
+      const spikeSigs: Signal[] = tf === '15m'
+        ? computeVolumeSpikeSignals(store, pair, tf)
+        : [];
+
+      for (const sig of [...bullSigs, ...bearSigs, ...rsiSigs, ...mtfSigs, ...pumpSigs, ...spikeSigs]) {
         const dedupKey = `${sig.pair}_${sig.timeframe}_${sig.type}_${sig.candleTime}`;
         if (this.seenIds.has(dedupKey)) continue;
         this.seenIds.add(dedupKey);
