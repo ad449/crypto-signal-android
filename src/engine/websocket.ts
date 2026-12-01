@@ -11,6 +11,7 @@ import { computeRSISignals } from './strategyRSI';
 import { computeMTFShortSignals } from './strategyMTFShort';
 import { computePumpExhaustionSignals } from './strategyPumpExhaustion';
 import { computeVolumeSpikeSignals, clearVolumeSpikerCooldowns } from './strategyVolumeSpike';
+import { computeBreakoutLongSignals, clearBreakoutLongCooldowns } from './strategyBreakoutLong';
 import { ema, rsi, adx as calcAdx } from './indicators';
 import { classifyMarket, invalidateCache as invalidateMarketCache } from './marketClassifier';
 import { saveCandleCache, loadCandleCache, getCacheStaleness } from '../db/database';
@@ -69,7 +70,8 @@ export class BinanceEngine {
   async start(pairs: string[] = DEFAULT_PAIRS): Promise<void> {
     this.pairs   = pairs;
     this.running = true;
-    clearVolumeSpikerCooldowns(); // reset spike cooldowns on each start
+    clearVolumeSpikerCooldowns();      // reset spike cooldowns on each start
+    clearBreakoutLongCooldowns();     // reset breakout LONG cooldowns on each start
     this.emitStatus();
     await this.smartBootstrap();
     this.connectWs();
@@ -396,8 +398,13 @@ export class BinanceEngine {
       const spikeSigs: Signal[] = tf === '15m'
         ? computeVolumeSpikeSignals(store, pair, tf)
         : [];
+      // Breakout LONG: 15m + 1h, NO ML filter
+      // Backtest: 55.2% WR (15m) | 52.0% WR (1h) | positive EV on both
+      const breakoutSigs: Signal[] = (tf === '15m' || tf === '1h')
+        ? computeBreakoutLongSignals(store, pair, tf)
+        : [];
 
-      for (const sig of [...bullSigs, ...bearSigs, ...rsiSigs, ...mtfSigs, ...pumpSigs, ...spikeSigs]) {
+      for (const sig of [...bullSigs, ...bearSigs, ...rsiSigs, ...mtfSigs, ...pumpSigs, ...spikeSigs, ...breakoutSigs]) {
         const dedupKey = `${sig.pair}_${sig.timeframe}_${sig.type}_${sig.candleTime}`;
         if (this.seenIds.has(dedupKey)) continue;
         this.seenIds.add(dedupKey);
